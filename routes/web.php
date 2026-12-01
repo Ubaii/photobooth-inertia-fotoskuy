@@ -1,8 +1,8 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\GalleryController;
 use App\Http\Controllers\LdrRoomController;
+use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'Home')->name('home');
 Route::inertia('/about', 'About')->name('about');
@@ -35,10 +35,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/ldr/rooms/{room:code}/state', [LdrRoomController::class, 'state'])
         ->name('ldr.rooms.state');
     Route::get('/ldr/rooms/{room:code}/signals', [LdrRoomController::class, 'signals'])
-        ->middleware('throttle:120,1')
+        ->middleware('throttle:30,1')
         ->name('ldr.rooms.signals.index');
     Route::post('/ldr/rooms/{room:code}/signals', [LdrRoomController::class, 'storeSignal'])
-        ->middleware('throttle:120,1')
+        ->middleware('throttle:30,1')
         ->name('ldr.rooms.signals.store');
     Route::post('/ldr/rooms/{room:code}/photos', [LdrRoomController::class, 'storePhoto'])
         ->middleware('throttle:10,1')

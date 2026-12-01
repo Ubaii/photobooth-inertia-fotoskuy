@@ -13,9 +13,8 @@
 /vendor
 .DS_Store
 .env
-.env.example
 .env.*
-!.env.example
+.env.example
 /database/*.sqlite
 /database/*.sqlite-*
 /database/dumps/

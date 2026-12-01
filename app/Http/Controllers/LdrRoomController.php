@@ -50,7 +50,7 @@ class LdrRoomController extends Controller
     {
         $user = $this->user($request);
         $validated = $request->validate([
-            'nickname' => ['nullable', 'string', 'max:24'],
+            'nickname' => ['nullable', 'string', 'max:24', 'regex:/^[\pL\pN\s\-_.]+$/u'],
         ]);
 
         $room = DB::transaction(function () use ($user, $validated): LdrRoom {
@@ -78,7 +78,7 @@ class LdrRoomController extends Controller
         $user = $this->user($request);
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:11', 'regex:/^FSK-[A-Z0-9]{7}$/i'],
-            'nickname' => ['nullable', 'string', 'max:24'],
+            'nickname' => ['nullable', 'string', 'max:24', 'regex:/^[\pL\pN\s\-_.]+$/u'],
         ]);
         $code = Str::upper(trim($validated['code']));
 
@@ -349,7 +349,11 @@ class LdrRoomController extends Controller
 
     private function nickname(?string $nickname, User $user): string
     {
-        return Str::limit(trim($nickname ?? '') ?: $user->name, 24, '');
+        $value = trim($nickname ?? '') ?: $user->name;
+        $cleaned = strip_tags($value);
+        $cleaned = preg_replace('/[^\pL\pN\s\-_.]/u', '', $cleaned) ?? '';
+
+        return Str::limit($cleaned, 24, '');
     }
 
     private function ensureMember(LdrRoom $room, User $user): void
@@ -399,19 +403,19 @@ class LdrRoomController extends Controller
             'photos' => $status === 'expired'
                 ? collect()
                 : $room->photos
-                ->sortBy('created_at')
-                ->map(fn (LdrRoomPhoto $photo) => [
-                    'id' => $photo->id,
-                    'url' => route('ldr.rooms.photos.file', [
-                        'room' => $room->code,
-                        'photo' => $photo->id,
-                    ]),
-                    'nickname' => $room->members
-                        ->firstWhere('user_id', $photo->user_id)
-                        ?->nickname ?? $photo->user->name,
-                    'createdAt' => $photo->created_at?->toIso8601String(),
-                ])
-                ->values(),
+                    ->sortBy('created_at')
+                    ->map(fn (LdrRoomPhoto $photo) => [
+                        'id' => $photo->id,
+                        'url' => route('ldr.rooms.photos.file', [
+                            'room' => $room->code,
+                            'photo' => $photo->id,
+                        ]),
+                        'nickname' => $room->members
+                            ->firstWhere('user_id', $photo->user_id)
+                            ?->nickname ?? $photo->user->name,
+                        'createdAt' => $photo->created_at?->toIso8601String(),
+                    ])
+                    ->values(),
         ];
     }
 }

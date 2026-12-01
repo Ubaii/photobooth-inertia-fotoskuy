@@ -1317,6 +1317,7 @@ function Preview() {
   };
   const retakeSelectedPhoto = async () => {
     if (!selectedPhoto) return;
+    persistenceDisabledRef.current = true;
     const state: PersistedSessionState = {
       ...previewFrame,
       photos,
@@ -1329,6 +1330,7 @@ function Preview() {
       await saveActiveSession("/camera", state);
       navigate("/camera", { state });
     } catch (cause) {
+      persistenceDisabledRef.current = false;
       setError(
         cause instanceof Error
           ? cause.message
@@ -1566,9 +1568,10 @@ function Preview() {
             </p>
             <button
               type="button"
-              onClick={() =>
-                navigate("/camera", { state: { ...session, photos } })
-              }
+              onClick={() => {
+                persistenceDisabledRef.current = true;
+                navigate("/camera", { state: { ...session, photos } });
+              }}
               className="mt-5 rounded-full bg-[#242424] px-6 py-3 text-sm font-semibold text-white hover:bg-[#B69B83]"
             >
               Balik ke Kamera

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 const visionTasksVersion = "1.2.3";
+const outputFrameRate = 15;
 const visionWasmUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${visionTasksVersion}/wasm`;
 const selfieModelUrl =
   "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
@@ -37,6 +38,8 @@ export function useLdrBackgroundRemoval(
     let canvasStream: MediaStream | null = null;
     let frameVideo: HTMLVideoElement | null = null;
     let failed = false;
+    let processingFrame = false;
+    let lastProcessedAt = 0;
 
     const fail = (reason: unknown) => {
       if (!active || failed) return;
@@ -85,6 +88,9 @@ export function useLdrBackgroundRemoval(
         segmenter.close();
         return;
       }
+      if (!frameVideo.videoWidth || !frameVideo.videoHeight) {
+        throw new Error("Ukuran gambar kamera belum tersedia.");
+      }
 
       const outputCanvas = document.createElement("canvas");
       const subjectCanvas = document.createElement("canvas");
@@ -99,7 +105,13 @@ export function useLdrBackgroundRemoval(
         throw new Error("Canvas tidak didukung oleh browser ini.");
       }
 
-      canvasStream = outputCanvas.captureStream(24);
+      const background = outputContext.createLinearGradient(0, 0, 640, 360);
+      background.addColorStop(0, "#f7e5df");
+      background.addColorStop(1, "#e4dff1");
+      outputContext.fillStyle = background;
+      outputContext.fillRect(0, 0, 640, 360);
+
+      canvasStream = outputCanvas.captureStream(outputFrameRate);
       const processed = new MediaStream([
         ...canvasStream.getVideoTracks(),
         ...sourceStream.getAudioTracks(),
@@ -107,17 +119,29 @@ export function useLdrBackgroundRemoval(
       setProcessedStream(processed);
       setLoading(false);
 
-      const render = () => {
+      let maskPixels: ImageData | null = null;
+      let maskWidth = 0;
+      let maskHeight = 0;
+      const minimumFrameInterval = 1000 / outputFrameRate;
+
+      const render = (timestamp: number) => {
         if (!active || failed || !segmenter || !frameVideo) return;
         const currentVideo = frameVideo;
-        if (currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        if (
+          !processingFrame &&
+          timestamp - lastProcessedAt >= minimumFrameInterval &&
+          currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+          processingFrame = true;
+          lastProcessedAt = timestamp;
           try {
             segmenter.segmentForVideo(
               currentVideo,
-              performance.now(),
+              timestamp,
               (result) => {
                 if (!active || failed) {
                   result.close();
+                  processingFrame = false;
                   return;
                 }
 
@@ -129,21 +153,28 @@ export function useLdrBackgroundRemoval(
                   const confidence = personMask.getAsFloat32Array();
                   if (
                     maskCanvas.width !== personMask.width ||
-                    maskCanvas.height !== personMask.height
+                    maskCanvas.height !== personMask.height ||
+                    !maskPixels
                   ) {
                     maskCanvas.width = personMask.width;
                     maskCanvas.height = personMask.height;
+                    maskWidth = personMask.width;
+                    maskHeight = personMask.height;
+                    maskPixels = maskContext.createImageData(
+                      personMask.width,
+                      personMask.height
+                    );
                   }
 
-                  const maskPixels = maskContext.createImageData(
-                    personMask.width,
-                    personMask.height
-                  );
+                  if (maskWidth !== personMask.width || maskHeight !== personMask.height) {
+                    throw new Error("Ukuran mask kamera berubah secara tidak terduga.");
+                  }
                   for (let index = 0; index < confidence.length; index += 1) {
-                    const alpha = Math.round(
-                      Math.max(0, Math.min(1, (confidence[index] - 0.18) / 0.55)) *
-                        255
+                    const value = Math.max(
+                      0,
+                      Math.min(1, (confidence[index] - 0.18) / 0.55)
                     );
+                    const alpha = Math.round(value * value * (3 - 2 * value) * 255);
                     const offset = index * 4;
                     maskPixels.data[offset] = 255;
                     maskPixels.data[offset + 1] = 255;
@@ -152,20 +183,35 @@ export function useLdrBackgroundRemoval(
                   }
                   maskContext.putImageData(maskPixels, 0, 0);
 
+                  const scale = Math.min(
+                    640 / currentVideo.videoWidth,
+                    360 / currentVideo.videoHeight
+                  );
+                  const drawWidth = currentVideo.videoWidth * scale;
+                  const drawHeight = currentVideo.videoHeight * scale;
+                  const drawX = (640 - drawWidth) / 2;
+                  const drawY = (360 - drawHeight) / 2;
+
                   subjectContext.clearRect(0, 0, 640, 360);
-                  subjectContext.drawImage(currentVideo, 0, 0, 640, 360);
+                  subjectContext.drawImage(
+                    currentVideo,
+                    drawX,
+                    drawY,
+                    drawWidth,
+                    drawHeight
+                  );
                   subjectContext.globalCompositeOperation = "destination-in";
-                  subjectContext.drawImage(maskCanvas, 0, 0, 640, 360);
+                  subjectContext.filter = "blur(1px)";
+                  subjectContext.drawImage(
+                    maskCanvas,
+                    drawX,
+                    drawY,
+                    drawWidth,
+                    drawHeight
+                  );
+                  subjectContext.filter = "none";
                   subjectContext.globalCompositeOperation = "source-over";
 
-                  const background = outputContext.createLinearGradient(
-                    0,
-                    0,
-                    640,
-                    360
-                  );
-                  background.addColorStop(0, "#f7e5df");
-                  background.addColorStop(1, "#e4dff1");
                   outputContext.fillStyle = background;
                   outputContext.fillRect(0, 0, 640, 360);
                   outputContext.drawImage(subjectCanvas, 0, 0);
@@ -173,17 +219,19 @@ export function useLdrBackgroundRemoval(
                   fail(reason);
                 } finally {
                   result.close();
+                  processingFrame = false;
                 }
               }
             );
           } catch (reason) {
+            processingFrame = false;
             fail(reason);
           }
         }
         animationFrame = window.requestAnimationFrame(render);
       };
 
-      render();
+      animationFrame = window.requestAnimationFrame(render);
     })().catch(fail);
 
     return () => {

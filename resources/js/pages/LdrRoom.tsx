@@ -14,7 +14,6 @@ import {
   MessageCircleHeart,
   Radio,
   Sparkles,
-  Upload,
   UsersRound,
   Video,
 } from "lucide-react";
@@ -86,7 +85,6 @@ function LdrRoom({ room: initialRoom, activeRooms }: LdrRoomProps) {
   const [copied, setCopied] = useState(false);
   const createForm = useForm({ nickname: "" });
   const joinForm = useForm({ nickname: "", code: "" });
-  const photoForm = useForm<{ photo: File | null }>({ photo: null });
   const [leaving, setLeaving] = useState(false);
   const [preparedStream, setPreparedStream] = useState<MediaStream | null>(null);
 
@@ -160,16 +158,6 @@ function LdrRoom({ room: initialRoom, activeRooms }: LdrRoomProps) {
   const submitJoin = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     joinForm.post("/ldr/rooms/join", { preserveScroll: true });
-  };
-
-  const submitPhoto = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!room) return;
-    photoForm.post(room.uploadUrl, {
-      forceFormData: true,
-      preserveScroll: true,
-      onSuccess: () => photoForm.reset(),
-    });
   };
 
   const copyRoomCode = async () => {
@@ -376,46 +364,11 @@ function LdrRoom({ room: initialRoom, activeRooms }: LdrRoomProps) {
                 </p>
               )}
               {room.status === "open" ? (
-                <>
-                  <LdrVideoCall
-                    room={room}
-                    stream={preparedStream}
-                    onStreamChange={updatePreparedStream}
-                  />
-                  <form
-                    onSubmit={submitPhoto}
-                    className="mx-4 mb-5 flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#292a31] p-4 sm:mx-6 sm:flex-row sm:items-end sm:p-5"
-                  >
-                    <label className="min-w-0 flex-1 text-xs font-semibold text-white/80">
-                      Bagikan foto dari perangkat
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        capture="user"
-                        onChange={(event) =>
-                          photoForm.setData(
-                            "photo",
-                            event.target.files?.[0] ?? null
-                          )
-                        }
-                        className="mt-2 block w-full rounded-xl border border-white/15 !bg-[#202127] px-3 py-2.5 text-sm font-medium !text-white file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:font-bold file:text-white"
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      disabled={!photoForm.data.photo || photoForm.processing}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#E9545E] bg-[#E53946] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#ca303b] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Upload size={16} />
-                      {photoForm.processing ? "Mengirim..." : "Bagikan foto"}
-                    </button>
-                  </form>
-                  {photoForm.errors.photo && (
-                    <p role="alert" className="mx-5 mb-4 text-sm text-[#ff9ca4] sm:mx-7">
-                      {photoForm.errors.photo}
-                    </p>
-                  )}
-                </>
+                <LdrVideoCall
+                  room={room}
+                  stream={preparedStream}
+                  onStreamChange={updatePreparedStream}
+                />
               ) : (
                 <div className="m-5 rounded-2xl border border-white/10 bg-[#292a31] px-5 py-12 text-center sm:m-7">
                   <Video size={28} className="mx-auto text-white/35" />

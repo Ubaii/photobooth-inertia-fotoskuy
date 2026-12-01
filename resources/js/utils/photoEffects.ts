@@ -168,7 +168,8 @@ export const photoEffects: PhotoEffect[] = [
   },
 ];
 
-const MAX_EDIT_EDGE = 1600;
+// Cukup untuk menyimpan foto Full HD tanpa mengecilkan hasil akhir.
+const MAX_EDIT_EDGE = 2560;
 
 export function getCssFilter(
   filterId: PhotoFilterId,
@@ -851,7 +852,7 @@ export function drawPhotoEffect(
         const twist = (1 - distance) ** 2 * 2.4;
 
         sourceX = centerX + Math.cos(angle + twist) * distance * radius;
-        sourceY = centerY + Math.sin(angle + twist) * radius;
+        sourceY = centerY + Math.sin(angle + twist) * distance * radius;
       }
 
       if (effectId === "glitch") {

@@ -2,14 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import {
   Camera,
+  Check,
+  Download,
   Mic,
   MicOff,
+  Share2,
   Sparkles,
   UsersRound,
   Video,
   VideoOff,
 } from "lucide-react";
-import { everydayFrames, type Frame } from "../../data/everydayFrames";
+import { routes } from "../../config/routes";
+import {
+  classicColorPresets,
+  everydayFrames,
+  type Frame,
+} from "../../data/everydayFrames";
 import { specialFrames } from "../../pages/Booth";
 import {
   drawPhotoEffect,
@@ -49,6 +57,13 @@ type LdrVideoCallProps = {
   onStreamChange: (stream: MediaStream | null) => void;
 };
 
+type CapturedLdrPhoto = {
+  blob: Blob;
+  galleryBlob: Blob;
+  url: string;
+  filename: string;
+};
+
 const frames: Frame[] = [...everydayFrames, ...specialFrames];
 
 function csrfToken(): string {
@@ -62,22 +77,56 @@ function csrfToken(): string {
   return decodeURIComponent(cookie.slice("XSRF-TOKEN=".length));
 }
 
-async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
-  if (peer.iceGatheringState === "complete") return;
+async function sendCandidate(
+  url: string,
+  callId: string,
+  candidate: RTCIceCandidateInit
+): Promise<void> {
+  if (!candidate.candidate) return;
 
-  await new Promise<void>((resolve) => {
-    const finish = () => {
-      window.clearTimeout(timeout);
-      peer.removeEventListener("icegatheringstatechange", onStateChange);
-      resolve();
-    };
-    const onStateChange = () => {
-      if (peer.iceGatheringState === "complete") finish();
-    };
-    const timeout = window.setTimeout(finish, 10000);
+  const payload: Record<string, string | number> = {
+    candidate: candidate.candidate,
+  };
+  if (
+    typeof candidate.sdpMid === "string" &&
+    candidate.sdpMid.length > 0 &&
+    candidate.sdpMid.length <= 256
+  ) {
+    payload.sdpMid = candidate.sdpMid;
+  }
+  if (
+    typeof candidate.sdpMLineIndex === "number" &&
+    candidate.sdpMLineIndex >= 0
+  ) {
+    payload.sdpMLineIndex = candidate.sdpMLineIndex;
+  }
+  if (
+    typeof candidate.usernameFragment === "string" &&
+    candidate.usernameFragment.length > 0 &&
+    candidate.usernameFragment.length <= 256
+  ) {
+    payload.usernameFragment = candidate.usernameFragment;
+  }
 
-    peer.addEventListener("icegatheringstatechange", onStateChange);
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+      "X-XSRF-TOKEN": csrfToken(),
+    },
+    body: JSON.stringify({
+      call_id: callId,
+      type: "candidate",
+      payload,
+    }),
   });
+
+  if (!response.ok) {
+    throw new Error("Kandidate ICE gagal dikirim.");
+  }
 }
 
 async function sendSignal(
@@ -179,30 +228,96 @@ function drawCover(
   context.restore();
 }
 
+function getClassicLayout(
+  photoCount: number,
+  canvasWidth: number,
+  padding: number,
+  gap: number,
+  footerHeight: number
+) {
+  const columns = photoCount > 4 ? 2 : 1;
+  const rows = Math.ceil(photoCount / columns);
+  const slotWidth =
+    (canvasWidth - padding * 2 - gap * (columns - 1)) / columns;
+  const slotHeight = (slotWidth * 9) / 16;
+  const height = Math.ceil(
+    padding + rows * slotHeight + (rows - 1) * gap + footerHeight
+  );
+
+  return { columns, gap, height, padding, rows, slotHeight, slotWidth };
+}
+
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Foto gagal diekspor."));
+    }, mimeType, quality);
+  });
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function makePhoto(
   localVideo: HTMLVideoElement,
   remoteVideo: HTMLVideoElement,
   frame: Frame,
   filterId: PhotoFilterId,
-  effectId: PhotoEffectId
-): Promise<Blob> {
-  if (localVideo.readyState < 2 || remoteVideo.readyState < 2) {
-    throw new Error("Tunggu sampai kamera pasangan tampil sebelum memotret.");
+  effectId: PhotoEffectId,
+  classicPhotoCount: number,
+  onPhotoCaptured: (current: number, total: number) => void
+): Promise<{ blob: Blob; galleryBlob: Blob }> {
+  const photoCount = frame.image
+    ? frame.photoSlots?.length ?? frame.photoCount ?? 1
+    : classicPhotoCount;
+  const photos: HTMLCanvasElement[] = [];
+  const squarePair = Boolean(frame.image && frame.photoSlots?.length);
+
+  for (let index = 0; index < photoCount; index += 1) {
+    if (localVideo.readyState < 2 || remoteVideo.readyState < 2) {
+      throw new Error("Tunggu sampai kamera pasangan tampil sebelum memotret.");
+    }
+
+    const photo = document.createElement("canvas");
+    photo.width = squarePair ? 640 : 1280;
+    photo.height = squarePair ? 640 : 720;
+    const context = photo.getContext("2d");
+    if (!context) throw new Error("Foto tidak bisa dibuat oleh browser ini.");
+
+    context.filter = getCssFilter(filterId, 80);
+    drawCover(context, localVideo, 0, 0, photo.width / 2, photo.height, true);
+    drawCover(
+      context,
+      remoteVideo,
+      photo.width / 2,
+      0,
+      photo.width / 2,
+      photo.height
+    );
+    context.filter = "none";
+    drawPhotoEffect(context, photo.width, photo.height, effectId);
+    photos.push(photo);
+    onPhotoCaptured(index + 1, photoCount);
+
+    if (index < photoCount - 1) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 800));
+    }
   }
 
-  const photo = document.createElement("canvas");
-  photo.width = 1280;
-  photo.height = 720;
-  const context = photo.getContext("2d");
-  if (!context) throw new Error("Foto tidak bisa dibuat oleh browser ini.");
-
-  context.filter = getCssFilter(filterId, 80);
-  drawCover(context, localVideo, 0, 0, 640, 720, true);
-  drawCover(context, remoteVideo, 640, 0, 640, 720);
-  context.filter = "none";
-  drawPhotoEffect(context, photo.width, photo.height, effectId);
-
-  let output = photo;
+  let output: HTMLCanvasElement;
   if (frame.image) {
     const overlay = new Image();
     overlay.src = frame.image;
@@ -219,44 +334,64 @@ async function makePhoto(
     const slots = frame.photoSlots?.length
       ? frame.photoSlots
       : [{ x: 24, y: 24, width: framed.width - 48, height: framed.height - 48 }];
-    for (const slot of slots) {
+    if (frame.id === "toy-story") {
+      frameContext.drawImage(overlay, 0, 0);
+    }
+    for (const [index, slot] of slots.entries()) {
       drawCover(
         frameContext,
-        photo,
+        photos[index % photos.length],
         slot.x,
         slot.y,
         slot.width,
         slot.height
       );
     }
-    frameContext.drawImage(overlay, 0, 0);
+    if (frame.id !== "toy-story") {
+      frameContext.drawImage(overlay, 0, 0);
+    }
     output = framed;
   } else {
     const framed = document.createElement("canvas");
     framed.width = 1280;
-    framed.height = 820;
+    const footerHeight = 76;
+    const layout = getClassicLayout(
+      classicPhotoCount,
+      framed.width,
+      24,
+      20,
+      footerHeight
+    );
+    framed.height = layout.height;
     const frameContext = framed.getContext("2d");
     if (!frameContext) throw new Error("Bingkai foto tidak bisa dibuat.");
     frameContext.fillStyle = frame.background;
     frameContext.fillRect(0, 0, framed.width, framed.height);
-    frameContext.drawImage(photo, 24, 24, 1232, 720);
+    for (let index = 0; index < classicPhotoCount; index += 1) {
+      const column = index % layout.columns;
+      const row = Math.floor(index / layout.columns);
+      frameContext.drawImage(
+        photos[index],
+        layout.padding + column * (layout.slotWidth + layout.gap),
+        layout.padding + row * (layout.slotHeight + layout.gap),
+        layout.slotWidth,
+        layout.slotHeight
+      );
+    }
     frameContext.fillStyle = frame.accent;
-    frameContext.fillRect(24, 760, 1232, 8);
+    frameContext.fillRect(24, framed.height - 60, 1232, 8);
     frameContext.fillStyle = frame.textColor;
     frameContext.font = "bold 28px sans-serif";
     frameContext.textAlign = "center";
-    frameContext.fillText("FOTOSKUY · LDR", 640, 800);
+    frameContext.fillText("FOTOSKUY · LDR", 640, framed.height - 20);
     output = framed;
   }
 
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    output.toBlob((result) => {
-      if (result) resolve(result);
-      else reject(new Error("Foto gagal diekspor."));
-    }, "image/jpeg", 0.92);
-  });
-
-  return blob;
+  const [blob, galleryBlob] = await Promise.all([
+    canvasToBlob(output, "image/jpeg", 0.92),
+    canvasToBlob(output, "image/png"),
+  ]);
+  return { blob, galleryBlob };
 }
 
 export function LdrCameraPreview({
@@ -365,6 +500,16 @@ export default function LdrVideoCall({
   const [selectedFrame, setSelectedFrame] = useState<Frame>(everydayFrames[0]);
   const [filterId, setFilterId] = useState<PhotoFilterId>("original");
   const [effectId, setEffectId] = useState<PhotoEffectId>("none");
+  const [classicPhotoCount, setClassicPhotoCount] = useState(1);
+  const [captureProgress, setCaptureProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [capturedPhoto, setCapturedPhoto] =
+    useState<CapturedLdrPhoto | null>(null);
+  const [gallerySaving, setGallerySaving] = useState(false);
+  const [gallerySaved, setGallerySaved] = useState(false);
+  const [resultError, setResultError] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const {
@@ -376,6 +521,13 @@ export default function LdrVideoCall({
   } = useLdrBackgroundRemoval(stream);
   const localMember = room.members.find((member) => member.isHost === room.isHost);
   const remoteMember = room.members.find((member) => member.isHost !== room.isHost);
+
+  useEffect(() => {
+    const url = capturedPhoto?.url;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [capturedPhoto?.url]);
 
   useEffect(() => {
     if (localVideoRef.current) localVideoRef.current.srcObject = outgoingStream;
@@ -392,8 +544,9 @@ export default function LdrVideoCall({
     let timer: number | undefined;
     const canvas = photoPreviewRef.current;
     const photo = document.createElement("canvas");
-    photo.width = 640;
-    photo.height = 360;
+    const squarePair = Boolean(selectedFrame.image && selectedFrame.photoSlots?.length);
+    photo.width = 320;
+    photo.height = squarePair ? 320 : 180;
     const photoContext = photo.getContext("2d");
     const frameImage = selectedFrame.image ? new Image() : null;
     if (frameImage && selectedFrame.image) frameImage.src = selectedFrame.image;
@@ -406,38 +559,53 @@ export default function LdrVideoCall({
       const localVideo = localVideoRef.current;
       const remoteVideo = remoteVideoRef.current;
       photoContext.filter = localFilter;
-      if (localVideo && localVideo.readyState >= 2 && localVideo.videoWidth) {
-        drawCover(photoContext, localVideo, 0, 0, 320, 360, true);
-      } else {
+      const drawParticipant = (
+        video: HTMLVideoElement | null,
+        x: number,
+        y: number,
+        width: number,
+        height: number,
+        mirror: boolean,
+        label: string
+      ) => {
+        photoContext.filter = localFilter;
+        if (video && video.readyState >= 2 && video.videoWidth) {
+          drawCover(photoContext, video, x, y, width, height, mirror);
+          return;
+        }
+
         photoContext.filter = "none";
-        photoContext.fillStyle = "#34363e";
-        photoContext.fillRect(0, 0, 320, 360);
+        photoContext.fillStyle = label === "Kamu" ? "#34363e" : "#41434b";
+        photoContext.fillRect(x, y, width, height);
         photoContext.fillStyle = "#ffffff";
         photoContext.font = "600 18px sans-serif";
         photoContext.textAlign = "center";
-        photoContext.fillText("Kamu", 160, 185);
-      }
-      photoContext.filter = localFilter;
-      if (remoteVideo && remoteVideo.readyState >= 2 && remoteVideo.videoWidth) {
-        drawCover(photoContext, remoteVideo, 320, 0, 320, 360);
-      } else {
-        photoContext.filter = "none";
-        photoContext.fillStyle = "#41434b";
-        photoContext.fillRect(320, 0, 320, 360);
-        photoContext.fillStyle = "#ffffff";
-        photoContext.font = "600 18px sans-serif";
-        photoContext.textAlign = "center";
-        photoContext.fillText("Pasangan", 480, 185);
-      }
+        photoContext.fillText(label, x + width / 2, y + height / 2 + 6);
+      };
+      const halfWidth = photo.width / 2;
+      drawParticipant(localVideo, 0, 0, halfWidth, photo.height, true, "Kamu");
+      drawParticipant(
+        remoteVideo,
+        halfWidth,
+        0,
+        halfWidth,
+        photo.height,
+        false,
+        "Pasangan"
+      );
       photoContext.filter = "none";
+      drawPhotoEffect(photoContext, photo.width, photo.height, effectId);
 
       const frameWidth = 640;
-      const frameHeight =
-        frameImage?.complete && frameImage.naturalWidth
-          ? Math.round(
-              frameWidth * (frameImage.naturalHeight / frameImage.naturalWidth)
-            )
-          : 410;
+      const frameHeight = 960;
+      const classicFooterHeight = 38;
+      const classicLayout = getClassicLayout(
+        classicPhotoCount,
+        frameWidth,
+        12,
+        10,
+        classicFooterHeight
+      );
       if (canvas.width !== frameWidth || canvas.height !== frameHeight) {
         canvas.width = frameWidth;
         canvas.height = frameHeight;
@@ -445,11 +613,19 @@ export default function LdrVideoCall({
 
       const context = canvas.getContext("2d");
       if (!context) return;
-      context.fillStyle = selectedFrame.background;
-      context.fillRect(0, 0, frameWidth, frameHeight);
+      context.clearRect(0, 0, frameWidth, frameHeight);
 
       if (frameImage?.complete && frameImage.naturalWidth) {
-        const scale = frameWidth / frameImage.naturalWidth;
+        const scale = Math.min(
+          frameWidth / frameImage.naturalWidth,
+          frameHeight / frameImage.naturalHeight
+        );
+        const drawWidth = frameImage.naturalWidth * scale;
+        const drawHeight = frameImage.naturalHeight * scale;
+        const offsetX = (frameWidth - drawWidth) / 2;
+        const offsetY = (frameHeight - drawHeight) / 2;
+        context.fillStyle = selectedFrame.background;
+        context.fillRect(offsetX, offsetY, drawWidth, drawHeight);
         const slots = selectedFrame.photoSlots?.length
           ? selectedFrame.photoSlots
           : [
@@ -460,25 +636,74 @@ export default function LdrVideoCall({
                 height: frameImage.naturalHeight - 48,
               },
             ];
+        if (selectedFrame.id === "toy-story") {
+          context.drawImage(
+            frameImage,
+            offsetX,
+            offsetY,
+            drawWidth,
+            drawHeight
+          );
+        }
         for (const slot of slots) {
           drawCover(
             context,
             photo,
-            slot.x * scale,
-            slot.y * scale,
+            offsetX + slot.x * scale,
+            offsetY + slot.y * scale,
             slot.width * scale,
             slot.height * scale
           );
         }
-        context.drawImage(frameImage, 0, 0, frameWidth, frameHeight);
+        if (selectedFrame.id !== "toy-story") {
+          context.drawImage(
+            frameImage,
+            offsetX,
+            offsetY,
+            drawWidth,
+            drawHeight
+          );
+        }
       } else {
-        context.drawImage(photo, 12, 12, 616, 360);
+        const scale = Math.min(1, frameHeight / classicLayout.height);
+        const drawWidth = frameWidth * scale;
+        const drawHeight = classicLayout.height * scale;
+        const offsetX = (frameWidth - drawWidth) / 2;
+        const offsetY = (frameHeight - drawHeight) / 2;
+        context.fillStyle = selectedFrame.background;
+        context.fillRect(offsetX, offsetY, drawWidth, drawHeight);
+        for (let index = 0; index < classicPhotoCount; index += 1) {
+          const column = index % classicLayout.columns;
+          const row = Math.floor(index / classicLayout.columns);
+          context.drawImage(
+            photo,
+            offsetX +
+              (classicLayout.padding +
+                column * (classicLayout.slotWidth + classicLayout.gap)) *
+                scale,
+            offsetY +
+              (classicLayout.padding +
+                row * (classicLayout.slotHeight + classicLayout.gap)) *
+                scale,
+            classicLayout.slotWidth * scale,
+            classicLayout.slotHeight * scale
+          );
+        }
         context.fillStyle = selectedFrame.accent;
-        context.fillRect(12, 382, 616, 6);
+        context.fillRect(
+          offsetX + 12 * scale,
+          offsetY + (classicLayout.height - 28) * scale,
+          616 * scale,
+          5 * scale
+        );
         context.fillStyle = selectedFrame.textColor;
-        context.font = "600 13px sans-serif";
+        context.font = `600 ${13 * scale}px sans-serif`;
         context.textAlign = "center";
-        context.fillText("FOTOSKUY · LDR", 320, 402);
+        context.fillText(
+          "FOTOSKUY",
+          frameWidth / 2,
+          offsetY + (classicLayout.height - 8) * scale
+        );
       }
 
       timer = window.setTimeout(drawPreview, 120);
@@ -489,7 +714,15 @@ export default function LdrVideoCall({
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [filterId, outgoingStream, remoteReady, selectedFrame, videoEnabled]);
+  }, [
+    classicPhotoCount,
+    effectId,
+    filterId,
+    outgoingStream,
+    remoteReady,
+    selectedFrame,
+    videoEnabled,
+  ]);
 
   useEffect(() => {
     if (outgoingStream) {
@@ -512,10 +745,47 @@ export default function LdrVideoCall({
     let polling = false;
     let lastSignalId = 0;
     let currentCallId: string | null = null;
+    let signalReady = false;
     let timer: number | undefined;
+    const pendingIncomingCandidates: RTCIceCandidateInit[] = [];
+    const pendingOutgoingCandidates: RTCIceCandidateInit[] = [];
     const peer = new RTCPeerConnection({
       iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
     });
+
+    const applyPendingIncoming = async () => {
+      if (!peer.remoteDescription) return;
+      const queued = pendingIncomingCandidates.splice(0);
+      for (const candidate of queued) {
+        try {
+          await peer.addIceCandidate(candidate);
+        } catch {
+          // Kandidate usang diabaikan; connection state akan melaporkan kegagalan.
+        }
+      }
+    };
+
+    const flushOutgoing = () => {
+      if (!currentCallId || !signalReady) return;
+      const queued = pendingOutgoingCandidates.splice(0);
+      for (const candidate of queued) {
+        void sendCandidate(room.signalStoreUrl, currentCallId, candidate).catch(
+          () => undefined
+        );
+      }
+    };
+
+    peer.onicecandidate = (event) => {
+      if (!event.candidate || !active) return;
+      const init = event.candidate.toJSON();
+      if (currentCallId && signalReady) {
+        void sendCandidate(room.signalStoreUrl, currentCallId, init).catch(
+          () => undefined
+        );
+      } else {
+        pendingOutgoingCandidates.push(init);
+      }
+    };
 
     outgoingStream
       .getTracks()
@@ -559,15 +829,17 @@ export default function LdrVideoCall({
             await peer.setRemoteDescription(
               signal.payload as RTCSessionDescriptionInit
             );
+            await applyPendingIncoming();
             const answer = await peer.createAnswer();
             await peer.setLocalDescription(answer);
-            await waitForIceGathering(peer);
             await sendSignal(
               room.signalStoreUrl,
               currentCallId!,
               "answer",
               peer.localDescription
             );
+            signalReady = true;
+            flushOutgoing();
             setCallStatus("Menjawab panggilan dan menghubungkan kamera...");
           } else if (
             signal.type === "answer" &&
@@ -577,6 +849,12 @@ export default function LdrVideoCall({
             await peer.setRemoteDescription(
               signal.payload as RTCSessionDescriptionInit
             );
+            await applyPendingIncoming();
+          } else if (signal.type === "candidate") {
+            pendingIncomingCandidates.push(
+              signal.payload as RTCIceCandidateInit
+            );
+            await applyPendingIncoming();
           }
           lastSignalId = Math.max(lastSignalId, signal.id);
         }
@@ -606,7 +884,6 @@ export default function LdrVideoCall({
         try {
           const offer = await peer.createOffer();
           await peer.setLocalDescription(offer);
-          await waitForIceGathering(peer);
           if (!active) return;
           await sendSignal(
             room.signalStoreUrl,
@@ -614,6 +891,8 @@ export default function LdrVideoCall({
             "offer",
             peer.localDescription
           );
+          signalReady = true;
+          flushOutgoing();
           setCallStatus("Memanggil pasangan...");
         } catch (reason) {
           if (active) {
@@ -693,16 +972,26 @@ export default function LdrVideoCall({
     if (!localVideoRef.current || !remoteVideoRef.current) return;
     setCapturing(true);
     setCallError(null);
+    setResultError(null);
+    setCapturedPhoto(null);
+    setGallerySaved(false);
     try {
-      const blob = await makePhoto(
+      const { blob, galleryBlob } = await makePhoto(
         localVideoRef.current,
         remoteVideoRef.current,
         selectedFrame,
         filterId,
-        effectId
+        effectId,
+        classicPhotoCount,
+        (current, total) => setCaptureProgress({ current, total })
       );
-      const file = new File([blob], `ldr-${room.code.toLowerCase()}.jpg`, {
-        type: "image/jpeg",
+      const filename = `fotoskuy-ldr-${room.code.toLowerCase()}.jpg`;
+      const file = new File([blob], filename, { type: blob.type });
+      setCapturedPhoto({
+        blob,
+        galleryBlob,
+        url: URL.createObjectURL(blob),
+        filename,
       });
       router.post(room.uploadUrl, { photo: file }, {
         forceFormData: true,
@@ -719,10 +1008,72 @@ export default function LdrVideoCall({
       );
     } finally {
       setCapturing(false);
+      setCaptureProgress(null);
+    }
+  };
+
+  const saveCapturedToGallery = () => {
+    if (!capturedPhoto || gallerySaving) return;
+
+    const formData = new FormData();
+    formData.append(
+      "photo",
+      capturedPhoto.galleryBlob,
+      capturedPhoto.filename.replace(/\.jpg$/, ".png")
+    );
+    setGallerySaving(true);
+    setGallerySaved(false);
+    setResultError(null);
+    router.post(routes.gallery, formData, {
+      forceFormData: true,
+      preserveScroll: true,
+      onSuccess: () => setGallerySaved(true),
+      onError: (errors) =>
+        setResultError(
+          Object.values(errors).find((message) => message.trim().length > 0) ??
+            "Foto gagal disimpan ke galeri."
+        ),
+      onFinish: () => setGallerySaving(false),
+    });
+  };
+
+  const shareCapturedPhoto = async () => {
+    if (!capturedPhoto) return;
+    setResultError(null);
+
+    const file = new File([capturedPhoto.blob], capturedPhoto.filename, {
+      type: capturedPhoto.blob.type,
+    });
+    try {
+      if (
+        typeof navigator.share === "function" &&
+        (!navigator.canShare || navigator.canShare({ files: [file] }))
+      ) {
+        await navigator.share({
+          files: [file],
+          title: "Foto LDR Fotoskuy",
+        });
+      } else {
+        downloadBlob(capturedPhoto.blob, capturedPhoto.filename);
+      }
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "AbortError") return;
+      setResultError(
+        reason instanceof Error
+          ? reason.message
+          : "Foto gagal diteruskan ke perangkat."
+      );
     }
   };
 
   const localFilter = getCssFilter(filterId, 80);
+  const selectedColorPreset =
+    classicColorPresets.find(
+      (preset) =>
+        preset.background === selectedFrame.background &&
+        preset.accent === selectedFrame.accent &&
+        preset.textColor === selectedFrame.textColor
+    )?.id ?? "custom";
   const hostVideo = room.isHost ? (
     <video
       ref={localVideoRef}
@@ -924,9 +1275,71 @@ export default function LdrVideoCall({
           className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[#f0606a] bg-[#E53946] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#c92f3b] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Camera size={17} />
-          {capturing || uploading ? "Menyimpan..." : "Ambil foto berdua"}
+          {capturing
+            ? captureProgress
+              ? `Mengambil ${captureProgress.current}/${captureProgress.total}...`
+              : "Menyiapkan kamera..."
+            : uploading
+              ? "Menyimpan..."
+              : "Ambil foto berdua"}
         </button>
       </div>
+
+      {capturedPhoto && (
+        <div className="mt-5 rounded-xl border border-white/10 bg-[#25262d] p-4 sm:p-5">
+          <div className="text-center">
+            <h3 className="text-sm font-bold text-white">Hasil foto kalian</h3>
+            <img
+              src={capturedPhoto.url}
+              alt="Hasil foto LDR"
+              className="mx-auto mt-3 max-h-80 max-w-full rounded-lg object-contain"
+            />
+          </div>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={saveCapturedToGallery}
+              disabled={gallerySaving || gallerySaved}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#f0606a] bg-[#E53946] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#c92f3b] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {gallerySaved ? <Check size={16} /> : <Camera size={16} />}
+              {gallerySaving
+                ? "Menyimpan ke galeri..."
+                : gallerySaved
+                  ? "Tersimpan di galeri"
+                  : "Simpan ke galeri"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void shareCapturedPhoto()}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#34363e] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#41434b]"
+            >
+              <Share2 size={16} />
+              Teruskan ke HP
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadBlob(capturedPhoto.blob, capturedPhoto.filename)
+              }
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#34363e] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#41434b]"
+            >
+              <Download size={16} />
+              Simpan sebagai file
+            </button>
+          </div>
+          {gallerySaved && (
+            <p role="status" className="mt-3 text-center text-sm text-emerald-300">
+              Foto berhasil disimpan ke galeri akun.
+            </p>
+          )}
+          {resultError && (
+            <p role="alert" className="mt-3 text-center text-sm text-[#ff9ca4]">
+              {resultError}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="mt-5 rounded-xl border border-white/10 bg-[#25262d] p-4 sm:p-5">
         <div className="flex flex-col justify-between gap-5 lg:flex-row">
@@ -989,6 +1402,100 @@ export default function LdrVideoCall({
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {selectedFrame.id === "classic" && (
+                <>
+                  <label className="text-xs font-semibold text-white/65">
+                    Jumlah panel foto
+                    <select
+                      value={classicPhotoCount}
+                      onChange={(event) =>
+                        setClassicPhotoCount(Number(event.target.value))
+                      }
+                      className="mt-1.5 h-11 w-full rounded-lg border border-white/10 !bg-[#34363e] px-3 text-sm !text-white"
+                    >
+                      {[1, 2, 3, 4, 6, 8].map((count) => (
+                        <option key={count} value={count}>
+                          {count} foto
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block font-normal text-white/40">
+                      Jepretan berurutan; ganti pose di setiap foto.
+                    </span>
+                  </label>
+                  <label className="text-xs font-semibold text-white/65">
+                    Warna bingkai
+                    <select
+                      value={selectedColorPreset}
+                      onChange={(event) => {
+                        const preset = classicColorPresets.find(
+                          (item) => item.id === event.target.value
+                        );
+                        if (!preset) return;
+                        setSelectedFrame((current) => ({
+                          ...current,
+                          background: preset.background,
+                          accent: preset.accent,
+                          textColor: preset.textColor,
+                        }));
+                      }}
+                      className="mt-1.5 h-11 w-full rounded-lg border border-white/10 !bg-[#34363e] px-3 text-sm !text-white"
+                    >
+                      <option value="custom">Warna kustom</option>
+                      {classicColorPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-xs font-semibold text-white/65">
+                    Latar bingkai
+                    <input
+                      type="color"
+                      aria-label="Warna latar bingkai"
+                      value={selectedFrame.background}
+                      onChange={(event) =>
+                        setSelectedFrame((current) => ({
+                          ...current,
+                          background: event.target.value,
+                        }))
+                      }
+                      className="h-9 w-14 cursor-pointer rounded border border-white/20 bg-transparent p-1"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-xs font-semibold text-white/65">
+                    Aksen bingkai
+                    <input
+                      type="color"
+                      aria-label="Warna aksen bingkai"
+                      value={selectedFrame.accent}
+                      onChange={(event) =>
+                        setSelectedFrame((current) => ({
+                          ...current,
+                          accent: event.target.value,
+                        }))
+                      }
+                      className="h-9 w-14 cursor-pointer rounded border border-white/20 bg-transparent p-1"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-xs font-semibold text-white/65">
+                    Warna teks
+                    <input
+                      type="color"
+                      aria-label="Warna teks bingkai"
+                      value={selectedFrame.textColor}
+                      onChange={(event) =>
+                        setSelectedFrame((current) => ({
+                          ...current,
+                          textColor: event.target.value,
+                        }))
+                      }
+                      className="h-9 w-14 cursor-pointer rounded border border-white/20 bg-transparent p-1"
+                    />
+                  </label>
+                </>
+              )}
               <label className="text-xs font-semibold text-white/65">
                 Filter
                 <select
@@ -1028,16 +1535,23 @@ export default function LdrVideoCall({
             <p className="mb-2 text-xs font-semibold text-white/65">
               Preview foto kalian
             </p>
-            <div className="overflow-hidden rounded-lg border border-white/10 bg-[#303138]">
+            <div
+              className="overflow-hidden rounded-lg border border-white/10 p-3"
+              style={{
+                background:
+                  `radial-gradient(circle at 15% 15%, color-mix(in srgb, ${selectedFrame.accent} 38%, transparent), transparent 40%), ` +
+                  "linear-gradient(145deg, #363943, #202127)",
+              }}
+            >
               <canvas
                 ref={photoPreviewRef}
                 aria-label={`Preview foto berdua dengan bingkai ${selectedFrame.name}`}
-                className="block h-auto w-full"
+                className="block h-auto w-full rounded-md"
               />
             </div>
             <p className="mt-2 text-[11px] leading-4 text-white/40">
-              Preview langsung dari kamera kalian. Bingkai dan efek ikut tersimpan
-              saat foto diambil.
+              Pratinjau menampilkan susunan bingkai dan efek. Setiap panel dijepret
+              berurutan saat foto diambil.
             </p>
           </div>
         </div>

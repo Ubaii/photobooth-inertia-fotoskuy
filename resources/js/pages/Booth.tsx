@@ -258,11 +258,18 @@ function scrollToSection(section: HTMLElement | null) {
   section?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// Menjaga pilihan bingkai/jumlah foto saat pengguna kembali ke Booth lewat
+// navigasi klien (tanpa state). IndexedDB tetap dipakai untuk refresh halaman.
+let lastBoothSelection: PersistedSessionState | null = null;
+
 function Booth() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationState = location.state as PersistedSessionState | null;
   const restoredSession =
-    (location.state as PersistedSessionState | null) ?? {};
+    navigationState && Object.keys(navigationState).length > 0
+      ? navigationState
+      : (lastBoothSelection ?? {});
 
   const [photoCount, setPhotoCount] = useState<number | null>(
     () => restoredSession.photoCount ?? null
@@ -281,6 +288,7 @@ function Booth() {
   const photoCountSectionRef = useRef<HTMLElement>(null);
   const frameSectionRef = useRef<HTMLElement>(null);
   const sessionSummaryRef = useRef<HTMLElement>(null);
+  const persistenceDisabledRef = useRef(false);
 
   const allFrames = [...everydayFrames, ...specialFrames];
   const normalizedFrameSearch = frameSearch.trim().toLocaleLowerCase();
@@ -330,17 +338,20 @@ function Booth() {
   useEffect(() => {
     if (photoCount === null || !activeFrame) return;
 
+    const state: PersistedSessionState = {
+      photoCount,
+      frame: activeFrame.id,
+      frameName: activeFrame.name,
+      frameImage: activeFrame.image ?? null,
+      frameBackground: activeFrame.background,
+      frameAccent: activeFrame.accent,
+      frameTextColor: activeFrame.textColor,
+      photoSlots: activeFrame.photoSlots ?? null,
+    };
+    lastBoothSelection = state;
+
     const timer = window.setTimeout(() => {
-      const state: PersistedSessionState = {
-        photoCount,
-        frame: activeFrame.id,
-        frameName: activeFrame.name,
-        frameImage: activeFrame.image ?? null,
-        frameBackground: activeFrame.background,
-        frameAccent: activeFrame.accent,
-        frameTextColor: activeFrame.textColor,
-        photoSlots: activeFrame.photoSlots ?? null,
-      };
+      if (persistenceDisabledRef.current) return;
       void saveActiveSession("/booth", state).then(
         () => setSessionSaveError(""),
         (error: unknown) =>
@@ -424,6 +435,7 @@ function Booth() {
       return;
     }
 
+    persistenceDisabledRef.current = true;
     const state: PersistedSessionState = {
       photoCount,
       frame: activeFrame.id,
@@ -439,6 +451,7 @@ function Booth() {
       await saveActiveSession("/camera", state);
       navigate("/camera", { state });
     } catch (error) {
+      persistenceDisabledRef.current = false;
       setSessionSaveError(
         error instanceof Error
           ? error.message

@@ -279,6 +279,7 @@ function CameraPage() {
   const capturingRef = useRef(false);
   const settingsRequestRef = useRef(0);
   const settingsTimerRef = useRef<number | null>(null);
+  const persistenceDisabledRef = useRef(false);
 
   const [photos, setPhotos] = useState<PhotoRecord[]>(
     () => session.photos ?? []
@@ -346,6 +347,7 @@ function CameraPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (persistenceDisabledRef.current) return;
       const state: PersistedSessionState = {
         photoCount,
         frame: selectedFrame,
@@ -855,6 +857,9 @@ function CameraPage() {
           });
 
           if (!blob.size) {
+            setLivePhotoMessage(
+              "Klip Live Photo gagal dibuat. Foto biasa tetap tersimpan."
+            );
             resolve(null);
             return;
           }
@@ -862,6 +867,9 @@ function CameraPage() {
           try {
             resolve(await readBlobAsDataUrl(blob));
           } catch {
+            setLivePhotoMessage(
+              "Klip Live Photo gagal diproses. Foto biasa tetap tersimpan."
+            );
             resolve(null);
           }
         };
@@ -873,6 +881,9 @@ function CameraPage() {
             cancelAnimationFrame(animationId);
           }
 
+          setLivePhotoMessage(
+            "Perekaman Live Photo gagal. Foto biasa tetap tersimpan."
+          );
           resolve(null);
         };
       });
@@ -1136,6 +1147,7 @@ function CameraPage() {
       return;
     }
 
+    persistenceDisabledRef.current = true;
     const state = createCameraPreviewState({
       photos,
       photoCount,
@@ -1155,6 +1167,7 @@ function CameraPage() {
         },
       });
     } catch (error) {
+      persistenceDisabledRef.current = false;
       setCameraError(
         error instanceof Error
           ? error.message

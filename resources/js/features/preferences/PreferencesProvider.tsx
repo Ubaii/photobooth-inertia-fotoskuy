@@ -87,11 +87,6 @@ const translations: Record<TranslationKey, { id: string; en: string }> = {
     id: "Atur keamanan akunmu",
     en: "Manage your account security",
   },
-  "profile.notifications": { id: "Notifikasi", en: "Notifications" },
-  "profile.notificationsDescription": {
-    id: "Pengaturan pemberitahuan",
-    en: "Notification preferences",
-  },
   "profile.language": { id: "Bahasa", en: "Language" },
   "profile.languageDescription": {
     id: "Bahasa tampilan aplikasi",
@@ -124,7 +119,6 @@ const translations: Record<TranslationKey, { id: string; en: string }> = {
     id: "Lihat panduan penggunaan Fotoskuy",
     en: "Read the Fotoskuy user guide",
   },
-  "profile.comingSoon": { id: "Segera hadir", en: "Coming soon" },
   "profile.themeDefault": { id: "Default", en: "Default" },
   "profile.themeLight": { id: "Terang", en: "Light" },
   "profile.themeDark": { id: "Gelap", en: "Dark" },

@@ -3,7 +3,6 @@ import type { ChangeEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRight,
-  Bell,
   BookOpen,
   Camera,
   ChevronRight,
@@ -48,12 +47,6 @@ const profileSections: {
         description: "profile.passwordDescription",
         icon: LockKeyhole,
         href: routes.security,
-      },
-      {
-        title: "profile.notifications",
-        description: "profile.notificationsDescription",
-        icon: Bell,
-        value: "profile.comingSoon",
       },
     ],
   },
@@ -307,7 +300,7 @@ function Profile() {
                   <p className="mt-2 text-sm leading-5 text-[#242424]/60">
                     {status === "loading"
                       ? t("profile.loginDescription")
-                      : t("profile.loginDescription")}
+                      : t("profile.loginRequired")}
                   </p>
                 </>
               )}

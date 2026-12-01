@@ -8,7 +8,7 @@ import {
   isValidEmail,
   validatePassword,
 } from "../features/auth/utils/validators";
-import { ArrowLeft, ArrowRight, LockKeyhole, Mail } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 
 type LoginProps = {
   canResetPassword: boolean;
@@ -24,6 +24,7 @@ function Login({ canResetPassword, status }: LoginProps) {
   } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -135,16 +136,32 @@ function Login({ canResetPassword, status }: LoginProps) {
               />
               <input
                 autoComplete="current-password"
-                className="block w-full rounded-2xl border-2 border-[#171717]/15 bg-white py-3.5 pl-11 pr-4 text-sm outline-none transition focus:border-[#E53946] focus:ring-4 focus:ring-[#E53946]/10 disabled:bg-[#F3EEE8]"
+                className="block w-full rounded-2xl border-2 border-[#171717]/15 bg-white py-3.5 pl-11 pr-12 text-sm outline-none transition focus:border-[#E53946] focus:ring-4 focus:ring-[#E53946]/10 disabled:bg-[#F3EEE8]"
                 disabled={
                   authStatus === "unconfigured" || authStatus === "loading"
                 }
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Masukkan password"
                 required
-                type="password"
+                type={showPassword ? "text" : "password"}
                 value={password}
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={
+                  showPassword ? "Sembunyikan password" : "Tampilkan password"
+                }
+                aria-pressed={showPassword}
+                tabIndex={-1}
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#9D7B5F] transition hover:bg-[#F8DDE0] hover:text-[#9D3039] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E53946]"
+              >
+                {showPassword ? (
+                  <EyeOff size={17} aria-hidden="true" />
+                ) : (
+                  <Eye size={17} aria-hidden="true" />
+                )}
+              </button>
             </span>
           </label>
           {canResetPassword && (
